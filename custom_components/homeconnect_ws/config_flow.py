@@ -25,6 +25,7 @@ from homeassistant.const import (
     CONF_MODE,
     CONF_NAME,
 )
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     FileSelector,
     FileSelectorConfig,
@@ -42,6 +43,7 @@ from homeconnect_websocket import (
 
 from . import HC_KEY, HCConfig
 from .const import CONF_AES_IV, CONF_FILE, CONF_MANUAL_HOST, CONF_PSK, DOMAIN
+from .hc_auth import HCAuthError, HCProfileDownloader
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -53,6 +55,10 @@ if TYPE_CHECKING:
     from . import HCConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+CONF_REGION = "region"
+CONF_METHOD = "method"
+CONF_REDIRECT_URL = "redirect_url"
 
 CONFIG_FILE_SCHEMA = vol.Schema(
     {
@@ -113,6 +119,8 @@ class HomeConnectConfigFlow(ConfigFlow, domain=DOMAIN):
         self.appliances: dict[str, dict[str, dict | DeviceDescription]] = {}
         self.reauth_entry: HCConfigEntry = None
         self.global_config: HCConfig | None = None
+        self._downloader: HCProfileDownloader | None = None
+        self._access_token: str | None = None
 
     def _process_profile_file(
         self, uploaded_file_id: str
@@ -156,10 +164,118 @@ class HomeConnectConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.info("PSK override")
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Handle a flow initialized by the user."""
+        """Handle a flow initialized by the user: choose setup method."""
         _LOGGER.debug("Config flow initialized by user")
         self.global_config = self.hass.data.get(HC_KEY)
-        return await self.async_step_upload()
+
+        if user_input is not None:
+            if user_input[CONF_METHOD] == "upload":
+                return await self.async_step_upload()
+            return await self.async_step_login()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_METHOD, default="login"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value="login",
+                                    label="Sign in with Home Connect account (cloud, one-time)",
+                                ),
+                                SelectOptionDict(
+                                    value="upload", label="Upload profile ZIP manually"
+                                ),
+                            ]
+                        )
+                    ),
+                }
+            ),
+        )
+
+    async def async_step_login(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Select region and start the Home Connect sign-in."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            self._downloader = HCProfileDownloader(
+                async_get_clientsession(self.hass),
+                region=user_input.get(CONF_REGION, "EU"),
+            )
+            return await self.async_step_authorize()
+
+        return self.async_show_form(
+            step_id="login",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_REGION, default="EU"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(value="EU", label="Europe (EU)"),
+                                SelectOptionDict(value="NA", label="North America (NA)"),
+                                SelectOptionDict(value="CN", label="China (CN)"),
+                            ]
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_authorize(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Show the authorization URL and accept the redirect URL pasted back."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            redirect_url = (user_input.get(CONF_REDIRECT_URL) or "").strip()
+            if not redirect_url:
+                errors[CONF_REDIRECT_URL] = "required"
+            else:
+                try:
+                    code = self._downloader.extract_code_from_redirect(redirect_url)
+                    self._access_token = await self._downloader.async_get_access_token(code)
+                    return await self.async_step_authorize_finish()
+                except HCAuthError as err:
+                    _LOGGER.debug("Home Connect auth error: %s", err)
+                    errors["base"] = "invalid_auth"
+
+        return self.async_show_form(
+            step_id="authorize",
+            data_schema=vol.Schema({vol.Required(CONF_REDIRECT_URL): str}),
+            errors=errors,
+            description_placeholders={"url": self._downloader.get_authorize_url()},
+        )
+
+    async def async_step_authorize_finish(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Download and parse appliance profiles after successful sign-in."""
+        try:
+            hc_appliances = await self._downloader.async_get_appliances(self._access_token)
+        except HCAuthError as err:
+            _LOGGER.error("Home Connect profile download failed: %s", err)  # noqa: TRY400
+            return self.async_abort(reason="no_appliances")
+
+        for appliance in hc_appliances:
+            if not appliance.device_description_xml or not appliance.feature_mapping_xml:
+                _LOGGER.warning("Missing profile files for %s, skipping", appliance.ha_id)
+                continue
+            try:
+                description = parse_device_description(
+                    appliance.device_description_xml, appliance.feature_mapping_xml
+                )
+            except ParserError as err:
+                _LOGGER.warning("Could not parse profile for %s: %s", appliance.ha_id, err)
+                continue
+            self.appliances[appliance.ha_id] = {
+                "info": appliance.to_profile_dict(),
+                "description": description,
+            }
+
+        if not self.appliances:
+            return self.async_abort(reason="no_appliances")
+        return await self.async_step_device_select()
 
     async def async_step_upload(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Handle profile file upload."""
@@ -383,6 +499,6 @@ class HomeConnectConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             )
 
-            return await self.async_step_upload()
+            return await self.async_step_user()
         except KeyError:
             return self.async_abort(reason="invalid_discovery_info")
