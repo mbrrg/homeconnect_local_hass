@@ -82,8 +82,8 @@ LAUNDRY_ENTITY_DESCRIPTIONS: _EntityDescriptionsDefinitionsType = {
             entity="LaundryCare.Dryer.Status.RefresherFillLevel",
             entity_category=EntityCategory.DIAGNOSTIC,
             device_class=BinarySensorDeviceClass.PROBLEM,
-            value_on=("Poor"),
-            value_off=("Filled"),
+            value_on={"Poor"},
+            value_off={"Filled"},
         ),
         HCBinarySensorEntityDescription(
             key="binary_sensor_condensate_container_full",
@@ -486,12 +486,14 @@ LAUNDRY_ENTITY_DESCRIPTIONS: _EntityDescriptionsDefinitionsType = {
             device_class=SwitchDeviceClass.SWITCH,
         ),
         HCSwitchEntityDescription(
-            key="switch_laundry_idos1_active",
+            key="switch_laundry_idos1_active_alt",
+            translation_key="switch_laundry_idos1_active",
             entity="LaundryCare.Washer.Option.IDos1.Active",
             device_class=SwitchDeviceClass.SWITCH,
         ),
         HCSwitchEntityDescription(
-            key="switch_laundry_idos2_active",
+            key="switch_laundry_idos2_active_alt",
+            translation_key="switch_laundry_idos2_active",
             entity="LaundryCare.Washer.Option.IDos2.Active",
             device_class=SwitchDeviceClass.SWITCH,
         ),
@@ -511,7 +513,8 @@ LAUNDRY_ENTITY_DESCRIPTIONS: _EntityDescriptionsDefinitionsType = {
             device_class=SwitchDeviceClass.SWITCH,
         ),
         HCSwitchEntityDescription(
-            key="switch_laundry_speed_perfect",
+            key="switch_washer_speed_perfect",
+            translation_key="switch_laundry_speed_perfect",
             entity="LaundryCare.Washer.Option.SpeedPerfect",
             device_class=SwitchDeviceClass.SWITCH,
         ),
