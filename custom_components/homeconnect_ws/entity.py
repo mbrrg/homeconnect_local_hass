@@ -100,7 +100,10 @@ class HCEntity(CoordinatorEntity, Entity):
         return extra_state_attributes
 
     async def callback(self, _: HcEntity) -> None:
-        if not self._has_callback:
-            self._has_callback = True
+        if self._has_callback:
+            return
+        self._has_callback = True
+        try:
             self.async_write_ha_state()
+        finally:
             self._has_callback = False
