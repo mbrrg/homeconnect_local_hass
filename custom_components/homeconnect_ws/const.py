@@ -27,3 +27,7 @@ CONF_DEV_OVERRIDE_HOST: Final = "override_host"
 CONF_DEV_OVERRIDE_PSK: Final = "override_psk"
 
 MAX_RECONECT_TIME: Final = 300
+
+# Backoff bounds (seconds) for the initial connection retry loop
+INITIAL_CONNECT_RETRY_DELAY: Final = 5
+MAX_CONNECT_RETRY_DELAY: Final = 300
