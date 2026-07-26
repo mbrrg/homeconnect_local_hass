@@ -110,7 +110,7 @@ class HCFan(HCEntity, FanEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="speed_invalid",
-                translation_placeholders={"percentage", percentage},
+                translation_placeholders={"percentage": str(percentage)},
             )
 
     @error_decorator
